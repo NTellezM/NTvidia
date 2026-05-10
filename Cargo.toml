@@ -1,0 +1,13 @@
+[package]
+name = "ntvidia"
+version = "1.0.0"
+edition = "2021"
+description = "NTvidia: Gaussian density scheduler for GPU activation"
+
+[[bin]]
+name = "ntvidia"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+strip = true

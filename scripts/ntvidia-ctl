@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# NTvidia — Herramienta de diagnóstico y gestión
+# Uso: ntvidia-ctl [status|scores|add-app|remove|debug]
+
+SCORES_DIR="/run/ntvidia/scores"
+GREEN='\033[0;32m'; CYAN='\033[0;36m'; YELLOW='\033[1;33m'; NC='\033[0m'
+
+cmd_status() {
+    echo -e "${CYAN}=== NTvidia Estado ===${NC}"
+    systemctl status ntvidia.service --no-pager | head -8
+    echo ""
+    echo -e "${CYAN}=== GPU Actual ===${NC}"
+    nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total \
+               --format=csv,noheader 2>/dev/null || echo "nvidia-smi no disponible"
+}
+
+cmd_scores() {
+    echo -e "${CYAN}=== Scores por proceso ===${NC}"
+    printf "%-22s %-6s %-8s %-8s %s\n" "comm" "GPU?" "x_pos" "gpu_ema" "decisión"
+    echo "------------------------------------------------------------"
+    if [[ ! -d "$SCORES_DIR" ]]; then
+        echo "Directorio $SCORES_DIR no existe — ¿está el daemon corriendo?"
+        return
+    fi
+    for f in "$SCORES_DIR"/*; do
+        [[ -f "$f" ]] || continue
+        local comm=$(basename "$f")
+        local use_gpu=$(grep "^use_gpu=" "$f" | cut -d= -f2)
+        local x=$(grep "^x=" "$f" | cut -d= -f2)
+        local ema=$(grep "^gpu_ema=" "$f" | cut -d= -f2)
+        local dec="${YELLOW}Intel${NC}"
+        [[ "$use_gpu" == "1" ]] && dec="${GREEN}RTX PRIME${NC}"
+        printf "%-22s %-6s %-8s %-8s " "$comm" "$use_gpu" "${x:0:7}" "${ema:0:6}"
+        echo -e "$dec"
+    done
+}
+
+cmd_add_app() {
+    local app="${1:-}"
+    [[ -z "$app" ]] && { echo "Uso: ntvidia-ctl add-app <nombre>"; return 1; }
+    # Escribir score manualmente con use_gpu=1
+    printf "use_gpu=1\nx=0.8000\ndensity=0.5000\ngpu_ema=0.8000\nsigma=0.3500\n" \
+        > "$SCORES_DIR/$app"
+    echo -e "${GREEN}$app → RTX PRIME (forzado)${NC}"
+}
+
+cmd_remove() {
+    echo "Desinstalando NTvidia..."
+    sudo systemctl stop ntvidia.service 2>/dev/null || true
+    sudo systemctl disable ntvidia.service 2>/dev/null || true
+    sudo sed -i '/ntvidia_preload/d' /etc/ld.so.preload 2>/dev/null || true
+    echo "Desactivado. El sistema vuelve al modo anterior de PRIME."
+    echo "(Los binarios en /usr/local/sbin y /usr/local/lib se mantienen.)"
+}
+
+cmd_debug() {
+    local app="${1:-}"
+    [[ -z "$app" ]] && { echo "Uso: ntvidia-ctl debug <app>"; return 1; }
+    echo "Lanzando $app con debug NTvidia..."
+    TGD_GPU_DEBUG=1 exec "$app" "${@:2}"
+}
+
+case "${1:-status}" in
+    status)        cmd_status ;;
+    scores)        cmd_scores ;;
+    add-app)       cmd_add_app "${2:-}" ;;
+    remove)        cmd_remove ;;
+    debug)         cmd_debug "${@:2}" ;;
+    *)
+        echo "Uso: $0 [status|scores|add-app <nombre>|remove|debug <app>]"
+        echo ""
+        echo "  status           → estado del daemon y GPU"
+        echo "  scores           → ver decisión para cada proceso"
+        echo "  add-app <nombre> → forzar GPU para una app"
+        echo "  remove           → desinstalar NTvidia"
+        echo "  debug <app>      → lanzar app con log de decisiones"
+        ;;
+esac
